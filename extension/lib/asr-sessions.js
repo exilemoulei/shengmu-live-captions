@@ -130,6 +130,17 @@ export const BAILIAN_ASR_MODEL = "fun-asr-realtime";
 export const BAILIAN_SAMPLE_RATE = 16000;
 /** fun-asr-realtime accepts at most this much context text. */
 export const BAILIAN_CONTEXT_MAX_CHARS = 400;
+/**
+ * VAD silence threshold (ms) that closes a sentence. fun-asr-realtime defaults
+ * to 1300, longer than the gaps of a fast speaking presenter: the server then
+ * keeps one sentence open for 20 s+, so its final row (the only row that gets
+ * translated) lands seconds late and its translation overflows the overlay.
+ * Measured on `test-assets/quality-samples/WIuIdulr-K0-poe-30m45-32m45.wav`
+ * (60 s): 1300 -> 3 rows, median 21.8 s, max 25.9 s; 500 -> unchanged;
+ * 200/300/400 -> 5 rows, median 7.7 s, max 21.7 s (that stretch is spoken with
+ * no pause at all, so no threshold can split it). Documented range: [200, 6000].
+ */
+export const BAILIAN_MAX_SENTENCE_SILENCE = 300;
 
 const BAILIAN_HOSTS = Object.freeze({
   cn: "dashscope.aliyuncs.com",
@@ -159,6 +170,7 @@ export function bailianRunTask({ taskId, context = "", languageHints = ["en"] })
         format: "pcm",
         sample_rate: BAILIAN_SAMPLE_RATE,
         language_hints: languageHints,
+        max_sentence_silence: BAILIAN_MAX_SENTENCE_SILENCE,
         // The socket stays open through quiet stretches of a stream.
         heartbeat: true
       },

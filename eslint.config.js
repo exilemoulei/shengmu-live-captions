@@ -29,7 +29,7 @@ const chrome = { chrome: "readonly" };
 
 export default [
   {
-    ignores: ["node_modules/", ".research/", "logs/", "chrome-profile/", "paseo/evidence/"]
+    ignores: ["node_modules/", ".research/", ".runtime/", "logs/", "chrome-profile/", "paseo/evidence/"]
   },
   js.configs.recommended,
   {

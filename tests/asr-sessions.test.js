@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   BAILIAN_CONTEXT_MAX_CHARS,
+  BAILIAN_MAX_SENTENCE_SILENCE,
   bailianErrorDetail,
   bailianInferenceUrl,
   bailianRunTask,
@@ -103,6 +104,14 @@ test("bailian frames follow the fun-asr-realtime duplex protocol", () => {
   const run = bailianRunTask({ taskId: "t1", context: "x".repeat(500) });
   assert.deepEqual(run.header, { action: "run-task", task_id: "t1", streaming: "duplex" });
   assert.equal(run.payload.parameters.sample_rate, 16000);
+  // Sentence segmentation is opt-in: without this the server keeps one row
+  // open for 20 s+ of fast speech and its translation arrives seconds late.
+  // `node:assert/strict` makes `equal` strict already; spell it out so a future
+  // swap to the loose module cannot let "300" pass.
+  assert.strictEqual(run.payload.parameters.max_sentence_silence, BAILIAN_MAX_SENTENCE_SILENCE);
+  assert.strictEqual(run.payload.parameters.max_sentence_silence, 300);
+  assert.strictEqual(typeof run.payload.parameters.max_sentence_silence, "number");
+  assert.strictEqual(run.payload.parameters.heartbeat, true);
   assert.equal(run.payload.input.context[0].content[0].text.length, BAILIAN_CONTEXT_MAX_CHARS);
   assert.deepEqual(bailianRunTask({ taskId: "t2" }).payload.input, {});
 });

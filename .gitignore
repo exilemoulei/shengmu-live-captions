@@ -11,3 +11,7 @@
 !/test-assets/quality-samples/
 /paseo/evidence/
 /node_modules/
+
+# Provider API-key exports (never commit secrets); no leading slash so any
+# directory matches, and the name is only a convention, so keep it wide.
+*apiKey*.csv

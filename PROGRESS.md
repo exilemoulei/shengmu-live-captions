@@ -1,5 +1,65 @@
 # 项目进度记录 (PROGRESS.md)
 
+## 2026-11-06 · 百炼 ASR 断句太长 / 中文晚出（0.5.13）
+
+问题：百炼识别一句话横跨十几秒，中文要等 5 s+，快语速时译文撑爆浮层；本地 WhisperLiveKit 无此问题。
+
+### 查事实
+- `bailianRunTask` 原来没传任何断句参数；fun-asr-realtime 的 `max_sentence_silence` 默认 **1300 ms**（范围 200~6000）。
+- fun-asr 的 interim 是流式的（0.5 s 起、约 0.8 s 一帧），但扩展只翻 `sentence_end` 行 → 中文等待 = 句子长度 + 翻译耗时。
+- 服务端 final 几乎不额外延迟：探针看到的 5~6 s lag 全是探针 `setInterval` 漂移（`drift` 最大 3.9 s、`bufferedAmount` 峰值仅 3200 B）。
+
+### 实测（同一段 PoE 采访 60 s，5 组）
+- 默认 1300 与 500 → 3 句、中位 21.8 s、最长 25.9 s；400/300/200 → 5 句、中位 7.7 s、最长 21.7 s。
+- `multi_threshold_mode_enabled`、`semantic_punctuation_enabled` 零差异；paraformer-realtime-v2 默认整 60 s 一句，400 ms 下碎但识别质量下降。
+- 连读段 27.15–48.83 s 无 200 ms 以上静音，任何阈值切不开。
+
+### 改了什么
+- `extension/lib/asr-sessions.js`：`BAILIAN_MAX_SENTENCE_SILENCE = 300` + `parameters.max_sentence_silence`。
+- `tests/asr-sessions.test.js`：断言 300 与 heartbeat。
+- `eslint.config.js`：ignores 加 `.runtime/`（上一轮 `.runtime/probe/probe-qwen-mt-terms.mjs` 让 `pnpm run verify` 一直挂在 lint）。
+- `paseo/24-bailian-asr-segmentation.md` 新增；`paseo/README.md`、`AGENTS.md` 同步。
+
+### 验证
+- `pnpm run verify`（325 pass / 1 skip）、`pnpm run smoke`（11 PASS）通过。
+- 探针数据见 `paseo/24` §3；`max_sentence_silence` 生效已用 5 组参数交叉确认。
+
+### 未做 / 用户决定（2026-11-06）
+- 真机端到端验收没跑完：Helium 里起 CDP 会话后用户直接叫停，理由是「差距太大，暂时先走本地 whisper 方案」。**百炼链路暂时搁置，默认走本地 WLK + 本地翻译**。
+- 差距的可解释部分（未做 A/B，属代码事实）：① 面板里百炼翻译用的 `qwen-mt-flash` 走专用 MT 协议，**禁发 system**，`lib/translation-api.js` 那套「删语气词 / 相邻片段衔接 / context 承接 / 术语」规则全用不上，也没有 `context`；本地 llama-server 走完整 prompt + context + 术语库。② 切分单元差一个数量级：fun-asr 按语义+静音断句，一句可到 20 s；WLK local agreement 每 1~3 s 一行，译文更短更贴。若以后重启百炼，翻译侧应换 `qwen3.7-flash`（有完整 prompt 与 context，代价 1.0~1.4 s/批）而不是 `qwen-mt-flash`。
+- **客户端定时 flush**（把超时/超长的 interim 切成正式行送翻，`sentence_end` 时替换该行）：连读段的唯一根治办法，未实现。
+- `max_sentence_silence: 300` 保留（不传就是服务端 1300 的坏默认，百炼一旦重启就是坑）；探针 `max_sentence_silence` 生效结论已有多组数据支撑。
+
+## 2026-11-05 · 百炼平台术语库调研（只动文档，无代码改动）
+
+问题：百炼链路能不能像 DeepL 那样挂平台侧术语库，让 313 条词条自动命中。
+
+### 先查事实
+
+- 百炼确有平台侧术语库：`AnyTrans/2025-07-07` 的 `TermEdit`（ADD/DELETE/MODIFY）与 `TermQuery`，按 `workspaceId` + 语向 + `scene`（`mt-plus`/`mt-turbo`）+ `paramMap.bizUserId/bizType` 隔离；`TextTranslate`/`BatchTranslate` 入参里没有 termId，命中由工作空间自动发生（文档推断，未端到端实测）。
+- AnyTrans 与现有 DashScope 是两套凭据：`anytrans.cn-beijing.aliyuncs.com` 走阿里云 ROA/ACS 签名。四条探针：裸 POST 400 `MissingDate`；`Authorization: Bearer sk-…` 仍 400 `MissingDate`；补 `Date` 后 400 `MissingAccessKeyId`；假 `acs LTAI_fake:` 得 404 `InvalidAccessKeyId.NotFound`。
+- AnyTrans 不可用硬指标：每账号 **5 RPM**、**无免费额度**、需单独开通服务；文本 turbo 0.0008/0.0024 元/千 token，plus 0.012/0.036（与 `qwen-mt-flash` 0.0007/0.00195 几乎同价）。
+- `qwen-mt-flash` 容量实测（2 行真实字幕批 + domains，各 3 次）：24 条 ≈ 540 prompt token；313 条 5,217 token / 中位 466 ms；340 条（全别名）5,626 / 520 ms，均 200 返 2 行。换算约 16 token/条；DeepL 口径 680 条约 11k token，超 8192 输入上限。真实瓶颈是 TPM 35,000/分：24 条档 ×50 次/分 ≈ 27k 已贴顶，313 条档每分钟只能 6.7 次。
+- 探针收尾时该百炼 Key 连续 `429 insufficient_quota`（额度耗尽或开了用完即停），后续百炼实测需换 Key 或充值。
+
+### 改了什么
+
+- `paseo/23-bailian-termbase.md`（新增）：三条路径对照表、文档事实、探针数据、不接的五条理由、TPM 换算、未验证项、复跑方法。
+- `plan.md`：§2 新增第 0 项（已调研不接 + 数据）、backlog 与已完成列表同步。
+- `paseo/README.md`、`AGENTS.md`：索引与红线各一条。
+
+### 验证
+
+- `bash .runtime/probe/probe-anytrans-auth.sh`：四次请求的实际状态码与错误码已记入 `paseo/23` §3.1。
+- `node .runtime/probe/probe-qwen-mt-terms.mjs`：三档 terms 的 token/耗时/行数见 `paseo/23` §3.2，原始输出 `.runtime/probe/qwen-mt-terms.json`。
+- 未跑 `pnpm run verify`：本轮零代码改动，`git status` 只有文档。
+
+### 未做 / 风险
+
+- `TermEdit` → `TextTranslate` 自动命中闭环没跑：要开通 AnyTrans + 一对 RAM AccessKey，5 RPM 已判死，没为此开通。
+- AnyTrans 5 RPM 能否提额、术语库条数上限，官方文档未写，需工单。
+- 百炼免费额度耗尽，`qwen-mt` 680 条口径超 8192 的结论是 token 换算推断，未实测。
+
 ## 2026-11-05 · 0.5.12 · 百炼模型封闭下拉 + DeepL 术语库
 
 两项 backlog 一起做，另加用户点名的 turbo 实测。基线 0.5.11（325 项 verify 前是 315）。

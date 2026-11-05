@@ -18,6 +18,14 @@
 
 ## 2. 下一轮待办（按建议顺序）
 
+0. **百炼平台术语库（AnyTrans `TermEdit` / `TermQuery`）— 已调研，结论不接**（只动文档，无代码）。
+   事实：ROA 签名只认阿里云 AccessKey（`sk-` Key 裸调返回 `MissingDate` / `MissingAccessKeyId`）；
+   每账号 5 RPM；无免费额度；须单独开通服务；只能配 `mt-turbo` / `mt-plus` 黑盒档。
+   顺带实测 `qwen-mt-flash` 单请求可带 313 条 terms（5,217 prompt token / 466 ms）、340 条
+   （5,626 / 520 ms），但 680 条口径约 11k token 超 8192 上限；真实瓶颈是 TPM 35k/分：
+   24 条档 ×50 次/分 ≈ 27k 已贴顶，313 条档每分钟只能 6.7 次。**保持每批 ≤24 条**。
+   详见 `paseo/23-bailian-termbase.md`，探针 `.runtime/probe/probe-anytrans-auth.sh`、`probe-qwen-mt-terms.mjs`。
+
 1. **百炼 ASR 模型可选（`fun-asr-realtime` / `paraformer-realtime-v2`）— 先查再动**。
    已核实：paraformer 的 `run-task` 里 `input` **固定为 `{}`**，拿不到 fun-asr 那种
    `input.context` 文本注入，现有英文术语热词（`buildAsrContextPrompt`）在它上面失效；
@@ -38,6 +46,8 @@
       顶满 70vh 与历史 2 行截断；WLK 侧强制切段或客户端按 `FRAGMENT_MAX_CHARS` 再切。
 - [ ] 百炼 ASR 在 `fun-asr-realtime` 与 `paraformer-realtime-v2`（每月重置 10 h）之间可选
       （即上面第 2 节第 1 项，未开工）。
+- [ ] 百炼平台术语库（AnyTrans `Term*`）：已评估不接（5 RPM / 无免费 / AccessKey，见 `paseo/23`）。
+      仅当 `qwen-mt` TPM 提额或 AnyTrans 放开限流时重算每批条数（16 token/条）。
 - [ ] `qwen-mt-turbo` 若换 intl 地域需复测（cn 已确认 404）。
 - [ ] 单行 Ticker 滚动模式
 - [ ] 原始协议帧环形缓冲查看器
@@ -53,3 +63,4 @@
 - [x] 用量面板（本地 90 天账本 + DeepL/DeepSeek 额度）
 - [x] DeepL 术语库（0.5.12）
 - [x] `qwen-mt-flash` 做成面板显式选项（0.5.12，连同类一起）
+- [x] 百炼平台术语库调研（2026-11-05，结论不接，`paseo/23`）
