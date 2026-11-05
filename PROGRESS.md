@@ -1,5 +1,76 @@
 # 项目进度记录 (PROGRESS.md)
 
+## 2026-11-06 · prompt 与 context 瘦身：单次输入 token -24%
+
+起因：另一会话给的「砍 prompt」方案经审阅后才能动手。核实后结论是方向对、收益表虚高：`MAX_CONTEXT_CHARS` 480 是**逐行逐字段**截断（`extension/lib/translation-api.js:670`），日常字幕行 60~140 字符根本撞不到，单改它是假靶子；而方案里「JSON 键顺序利好前缀缓存」不成立（同一批重译窗口内 `context` 与 `glossary` 同稳同变，没有可复用的更长前缀），已从收益表剔除。
+
+### 改了什么
+- `extension/lib/translation-api.js`：`SYSTEM_PROMPT` 646 → 487 字符（9 条 → 8 条：删死的 `partial` 规则，去掉同义反复词，语义一条不删，领域/术语规则重编号为 7/8）；`DEFAULT_CONTEXT_LINES` 4 → 2；单行英文保留尾部 160 字符、译文尾部 100（`.slice(-N)`，承接的是句尾不是句首）、整个 context 预算 300 字符、译文为空的行不输出 `translation` 键；新增常量 `MAX_CONTEXT_TRANSLATION_CHARS` / `MAX_CONTEXT_TOTAL_CHARS`，`MAX_CONTEXT_CHARS` 480 → 160。
+- `extension/lib/translation-api.js`：`buildTranslationRequestBody` / `translateTexts` 的 `partial` 参数、`PARTIAL_INSTRUCTION` 常量与 JSDoc 全部删除。0.5.8 删掉 buffer 送翻后生产链路从不传 `partial`，规则 7 是死规则；`tests/translation-api.test.js` 里对应的 4 处断言同步清掉。
+- `tests/translation-api.test.js`：新增 3 例（空译文省键、长行留尾 + 预算只留最新行、两行常规字幕不因预算被砍成一行），context 旧断言按新形状改；system prompt 断言改到 7/8 编号并断言 `partial` 已消失。
+- `AGENTS.md:80`、`paseo/26-cheap-providers.md`（§3 第 2 点修正 + 新增 §4.1）：规则编号、context 参数、partial 已删的说明。
+
+### 验证
+- `pnpm run verify`：329 pass / 1 skip；`pnpm run smoke`：11 PASS。
+- 真 Key A/B（`qwen3.7-flash`、`enable_thinking: false`、`WIuIdulr-K0.en.vtt` 30:45–32:45 真实 PoE 字幕、2 行一批 × 24 批）：旧 prompt+旧 context 521 prompt token/批，新 prompt+新 context **391（-24%）**，总 token 540 → 411；解析失败 1/2/0 次全是模型漏译一行（落 `count_mismatch` 拆半重试），空译 0、英文泄露 0。
+- 代词/省略主语承接专项（6 组三行对话，旧 4 行 vs 新 2 行预算）：两组译文无实质差异，`they` / `it` / `the second one` / `that part` 全部正确还原。
+- 探针 `.runtime/probe/probe-prompt-ab.mjs`、`.runtime/probe/probe-context-pronoun.mjs`，原始数据 `.runtime/probe/prompt-ab.json`。
+
+### 跨模型审阅（qwen3.7-plus，Code Review profile，只读 worktree 快照）
+
+- 结论 **0 P0 / 0 P1，可提交**。逐条对过：DeepL 分支只读 context 的 `source`，省 `translation` 键对它无影响；`partial` 在生产代码零残留；8 条规则逐条对照无语义丢失；测试改动里有变严的断言（`Object.keys(payload)` 全量比对）；文档与常量一致。
+- P2 两条属既有、非本轮引入：`paseo/26` 的 token 口径措辞（已在 §4.1 表前明写）；`buildTranslationRequestBody` 与 scheduler 的双重 `.slice(-DEFAULT_CONTEXT_LINES)` 冗余截断（本轮不动）。
+- **审阅期间自查修掉一处真 bug**：初版用 `MIN_CONTEXT_ROW_CHARS` 当预留阈值（`cost > budget - 60`），会让两行常规字幕（每行 100 英文 + 50 中文，共 300）被砍成一行，正好抵消本轮 4→2 行的目的；已改为严格的 `cost > budget` 并删掉该常量，新增测试锁死这个场景（审阅者独立复核认可）。教训：预算类逻辑要做「两行正常长度」这类真实分布测试，而不是只看极端长句。
+
+### 未做 / 下一轮
+- 延迟无可用信号（p50 633 / 788 / 727 ms，网络抖动大于差异）；与历史上「压 prompt 不降延迟」一致，不要再按延迟去评估这类改动。
+- 智谱 `glm-4.7-flash` 与腾讯 `hy-mt2-lite` 没跑同一套 A/B（两者都是 openai 协议、吃同一份 `SYSTEM_PROMPT`，瘦身对它们同样生效，但未验证）。
+- 规则 2 未覆盖英文口头禅：三组都把 `you know` 译成「你知道」。要治得在规则 2 举例里补英文口头禅，属独立一轮。
+- 更大的杠杆是**合批**（每批 1 行时固定开销无法摊薄），与实时性冲突，需单独评估。
+- 免费额度续航的真机复测（`paseo/26` 的 40 字符 / 3000 ms 节流 + 本轮 token 降幅叠加）仍未做，基准是 1,350 次 / 846.52K / 21.51%。
+- **提交状态**：便宜后端那轮已单独提交为 `6962bbe`（版本仍 0.5.14，与回看双行 `e1b9e2f` 同版）；本轮 prompt 瘦身随 **0.5.15** 提交，两轮的文档（`AGENTS.md`、`paseo/01`、`paseo/26`、`paseo/README`）在本轮一并落地。
+
+## 2026-11-06 · 便宜翻译后端：新增智谱 GLM-4.7-Flash 与腾讯 Hy-MT2-Lite
+
+起因：百炼 Token Plan 的 Credits 折算不透明，顺带把「除本地模型外哪个翻译 API 最便宜」核算了一遍。
+
+### 结论
+- 付费档最便宜仍是百炼 `qwen3.7-flash`（0.2 / 0.8 元每百万 token，缓存命中 0.04）。「qwen 缓存命中低所以反而更贵」不成立：控制台实测命中 21.51%，但只省 16% 的钱；比价要看未命中价与请求次数，不是看缓存折扣。
+- 新增两个超低/零成本档：智谱 `glm-4.7-flash`（永久免费，并发 1）、腾讯 `hy-mt2-lite`（0.3 / 1.2，比 `qwen-mt-flash` 再便宜约 40%）。
+- 腾讯「混元 Lite 永久免费」不成立：TokenHub 模型清单已无 `hy-lite`，旧平台在下线迁移，免费只剩「每语言模型 100 万 token / 1 年」。
+
+### 实测校准（百炼控制台截图，2026-11-06）
+`qwen3.7-flash` 单会话约 45 分钟（03:54–04:39）：调用 1,350 次、输入 823.53K / 输出 22.99K、缓存命中 177.15K（21.51%）、平均单次 **612.29 / 17.09** token、峰值 60 次/分、失败 6 次（全 4xx）。
+
+三点修正：
+- 输入:输出 = **36:1**，输出只占总费用 5%，之前按 9:1 的成本表全部偏高。
+- 每次 612 token 里，固定开销（system prompt 约 300 + context 约 120）占 **69%**，真正要翻的原文只约 190。
+- 缓存**命中 21.5%**（开头 48% 衰减到 15%），不是原先按「1024 token 前缀门槛」推断的 0；但只省下约 16% 的钱。
+
+真实每小时成本：qwen3.7-flash ¥0.21、hy-mt2-lite ¥0.37、gpt-6-luna ¥0.70、glm-5.3-flash ¥0.83、deepseek ¥1.01（闲）/¥2.02（峰）、glm-4.7-flash ¥0。免费额度续航 36–40 分钟/模型，6 模型轮换实际只够约 3.6 小时。
+
+### 改了什么
+- `extension/lib/translation-api.js`：新增 `zhipu`（`glm-4.7-flash`，关思考走 `thinking:{type:"disabled"}`）与 `hunyuan`（`hy-mt2-lite`，MT 模型无思考开关）。
+- `extension/lib/caption-utils.js`：带 Key 档重译节流 `24 字符 / 1200 ms` → **`40 字符 / 3000 ms`**（实测请求量 30 次/分是消耗主因）。
+- `extension/popup/popup.html` + 三语 `_locales`：服务商下拉两项、`provider_zhipu` / `provider_hunyuan`。
+- 测试：三处 provider 键集合断言同步；`translation-api.test.js` 新增一例守两个 preset；`caption-utils.test.js` 与 `translation-scheduler.test.js` 跟着新窗口改。
+- 文档：`paseo/26-cheap-providers.md` 新增；`paseo/README.md`、`AGENTS.md`、`paseo/01-translation-api-design.md` 同步。
+
+### 验证
+- `pnpm run verify` 通过（node --check 94/94、eslint、tsc、326 pass / 1 skip）。
+- 端点探针（无 Key）：`open.bigmodel.cn/api/paas/v4` 与 `tokenhub.tencentmaas.com/v1` 均返回 401 认证错误，证明域名与路径存在。
+
+### 未做
+- 两个新后端未用真实 Key 跑过：行对齐、429、译文质量、首字延迟都待验。
+- 智谱免费档并发 1 与现有 2 路并发的冲突，按用户决定「先实测再说」未处理。
+- 节流新档（40/3000）只过了单测，未跑真机；请求量与成本降幅目前是估算。
+- 下一轮省钱方向（按 612 token/次的拆分）：缩短 system prompt 与 `MAX_CONTEXT_CHARS` 的收益比换模型大。
+
+### 下一步（接手先做这件）
+1. 真机跑 3~5 分钟，对控制台的「调用次数 / 输入总量 / 缓存命中率」与改动前对比（基准就是本文档的 1,350 次 / 846.52K / 21.51%），确认 40/3000 是否真把请求数压到 12~15 次/分。
+2. 若真机显示请求数没降，先查 `shouldHoldRetranslation` 的 `wakeTimer` 是否在窗口末补发（`scheduleTranslationWake`），而不是去调模型单价。
+3. 智谱免费档并发 1 与 `TRANSLATION_LINE_CONCURRENCY = 2` 的冲突，届时若 429 明显，在 scheduler 加 per-provider 并发上限。
+
 ## 2026-11-06 · 回看时保住双行（0.5.14）
 
 问题：双行模式下滚轮上滑展开历史，字幕框从两行塌成一行（上一句消失），滚回底部才恢复。

@@ -36,6 +36,7 @@
 | `22-deepl-glossary-0.5.12.md` | DeepL 术语库：免费层实测可用但限 1 个、手动同步按钮、大小写变体、TSV 与 root ZH |
 | `23-bailian-termbase.md` | 百炼平台术语库调研：AnyTrans `TermEdit`/`TermQuery` 需 AccessKey + 5 RPM + 无免费额度，不接；`qwen-mt` terms 容量与 TPM 实测 |
 | `24-bailian-asr-segmentation.md` | 百炼 ASR 断句：默认 1300 ms 是长句根因，实测定 300 ms、500 与默认无差异、连读段任何阈值切不开；探针与 paraformer 对照 |
+| `26-cheap-providers.md` | 便宜翻译后端选型：各家单价与每小时成本、1024 token 缓存门槛为何救不了我们、腾讯「永久免费 Lite」事实核对、实测 36 分钟烧完 100 万免费额度反推重译打满；新增智谱 `glm-4.7-flash` 与腾讯 `hy-mt2-lite` |
 | `25-dual-scrollback-0.5.14.md` | 回看时保住双行：上一句不再随面板展开消失、面板按「字幕框已印出的译文」排除（stale 按 id 匹配的漏排除）、展开时上句槽改用历史行样式 |
 | `21-usage-panel.md` | 用量面板：本地 90 天账本、DeepL/DeepSeek 账号额度、百炼无 API 的取舍 |
 | `compare-codex-vs-paseo.md` | Codex 与 paseo 分工的评估（历史记录） |

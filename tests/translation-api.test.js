@@ -256,31 +256,88 @@ test("recentTranslationContext keeps untranslated rows and skips the current bat
   // rows made every batch look like the start of a conversation.
   const context = recentTranslationContext(lines, 4, new Set(["c"]));
   assert.deepEqual(context, [
-    { source: "and riddled with excitement", translation: "" },
-    { source: "he wants to learn", translation: "" }
+    { source: "and riddled with excitement" },
+    { source: "he wants to learn" }
   ]);
+});
+
+test("recentTranslationContext keeps the newest row whole and drops empty keys", () => {
+  const lines = [
+    { id: "a", source: "and riddled with excitement", translation: "" },
+    { id: "b", source: "he wants to learn the basics", translation: "他想学基础" }
+  ];
+  const context = recentTranslationContext(lines, 2);
+  assert.equal(context.length, 2);
+  // An untranslated row drops the empty key instead of paying for `"":""`.
+  assert.deepEqual(context[0], { source: "and riddled with excitement" });
+  assert.deepEqual(context[1], {
+    source: "he wants to learn the basics",
+    translation: "他想学基础"
+  });
+});
+
+test("recentTranslationContext caps long rows at the tail and honours the budget", () => {
+  const longSource = "SENTENCE HEAD " + "t".repeat(400);
+  const [only] = recentTranslationContext(
+    [{ source: longSource, translation: "译".repeat(300) }],
+    1
+  );
+  assert.equal(only.source.length, 160);
+  assert.equal(only.source, longSource.slice(-160));
+  assert.equal(only.translation.length, 100);
+
+  // Two maxed-out rows cannot both fit the 300-character budget; the newest
+  // row is the one being continued, so it wins.
+  const capped = recentTranslationContext(
+    [
+      { source: "h".repeat(400), translation: "甲".repeat(300) },
+      { source: "n".repeat(400), translation: "乙".repeat(300) }
+    ],
+    2
+  );
+  assert.equal(capped.length, 1);
+  assert.equal(capped[0].source, "n".repeat(160));
+  const total = capped.reduce(
+    (sum, row) => sum + row.source.length + (row.translation?.length || 0),
+    0
+  );
+  assert.ok(total <= 300, `context budget exceeded: ${total}`);
+});
+
+test("two ordinary subtitle rows both survive the context budget", () => {
+  // 100-char English + 50-char Chinese per row is a normal long caption line;
+  // two of them must not be cut down to one just because the budget is tight.
+  const context = recentTranslationContext(
+    [
+      { source: "a".repeat(100), translation: "甲".repeat(50) },
+      { source: "b".repeat(100), translation: "乙".repeat(50) }
+    ],
+    2
+  );
+  assert.equal(context.length, 2);
+  assert.ok(context[0].source.startsWith("a"));
+  assert.ok(context[1].source.startsWith("b"));
 });
 
 test("system prompt tells the model that segments are one continuous utterance", () => {
   const config = deepseekConfig("https://api.deepseek.com/v1");
   const body = buildTranslationRequestBody({ texts: ["one", "two"], config });
   const system = body.messages[0].content;
-  assert.match(system, /相邻的片段来自同一段连续语音/);
+  assert.match(system, /相邻片段来自同一段连续语音/);
   assert.match(system, /不要把上一片段的意思再译一遍/);
-  assert.match(system, /context 是紧邻的前文/);
-  assert.match(system, /7\. 输入中若有 partial 字段/);
-  assert.match(system, /8\. 输入中若有 domain 字段/);
-  assert.match(system, /9\. 输入中若有 glossary 字段/);
+  assert.match(system, /context 是紧邻前文/);
+  assert.match(system, /7\. 若有 domain 字段/);
+  assert.match(system, /8\. 若有 glossary 字段/);
+  assert.equal(/partial/.test(system), false, "the dead partial rule is gone");
 });
 
-test("the system message is identical whatever partial, domain and glossary are", () => {
+test("the system message is identical whatever domain and glossary are", () => {
   const config = deepseekConfig("https://api.deepseek.com/v1");
   const glossaryEntries = [{ sources: ["Spirit"], target: "精魂" }];
   const a = buildTranslationRequestBody({ texts: ["Hi."], config });
   const b = buildTranslationRequestBody({
     texts: ["Your spirit is low."],
     config,
-    partial: true,
     glossaryEntries,
     domainHint: "Path of Exile"
   });
@@ -448,14 +505,13 @@ test("buildTranslationRequestBody injects only matched glossary terms and domain
   const plainPayload = JSON.parse(plain.messages[1].content);
   assert.equal("glossary" in plainPayload, false);
   assert.equal("domain" in plainPayload, false);
-  assert.equal("partial" in plainPayload, false);
+  assert.deepEqual(Object.keys(plainPayload), ["context", "segments"]);
 
   // Matched segments inject only the hit entries (keyed by the ASR spelling)
-  // and add the partial/domain fields to the user payload.
+  // and add the domain field to the user payload.
   const matched = buildTranslationRequestBody({
     texts: ["Welcome to path of excel, your spirit is low."],
     config,
-    partial: true,
     glossaryEntries,
     domainHint: "Path of Exile (流放之路) 游戏直播"
   });
@@ -465,7 +521,6 @@ test("buildTranslationRequestBody injects only matched glossary terms and domain
     spirit: "精魂"
   });
   assert.equal("Chaos Orb" in matchedPayload.glossary, false);
-  assert.match(matchedPayload.partial, /尚未定稿的半句/);
   assert.equal(matchedPayload.domain, "Path of Exile (流放之路) 游戏直播");
   assert.equal(matched.messages[0].content, plain.messages[0].content);
 });

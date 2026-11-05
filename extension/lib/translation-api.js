@@ -167,8 +167,12 @@ const BAILIAN_COMPATIBLE_URLS = Object.freeze({
   cn: "https://dashscope.aliyuncs.com/compatible-mode/v1",
   intl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
 });
-const DEFAULT_CONTEXT_LINES = 4;
-const MAX_CONTEXT_CHARS = 480;
+const DEFAULT_CONTEXT_LINES = 2;
+/** Per-field caps on one context row; the tail is what the next line continues. */
+const MAX_CONTEXT_CHARS = 160;
+const MAX_CONTEXT_TRANSLATION_CHARS = 100;
+/** Whole-context character budget, spent from the newest row backwards. */
+const MAX_CONTEXT_TOTAL_CHARS = 300;
 
 /** DeepL cannot be told which model to use, but it must be told the target
  * language; the project only ships English-to-Simplified-Chinese captions. */
@@ -196,25 +200,20 @@ const DEEPL_MAX_CONTEXT_CHARS = 1000;
 
 // The system prompt must stay byte-identical for every request: DeepSeek and
 // similar providers cache the longest common message prefix automatically, so
-// anything that varies per request (partial flag, domain hint, glossary) lives
-// in the user JSON payload instead. Rules 7-9 only say how to read those
-// optional payload fields.
+// anything that varies per request (domain hint, glossary) lives in the user
+// JSON payload instead. Rules 7-8 only say how to read those optional fields.
 const SYSTEM_PROMPT = [
   "你是专业的中英实时字幕翻译器。把英文直播语音转写翻译成简体中文。",
   "必须遵守：",
-  "1. 只输出 JSON 字符串数组，长度与输入 segments 完全相同；不要输出 Markdown、代码围栏、编号、注释或解释。",
-  "2. 译文要像自然的中文口语：删除语气词、口头禅、结巴重头重复与自我打断（嗯、啊、那个、就是说都不要出现），不要逐词硬译，不要补写原文没有的信息。",
-  "3. 人名、地名、品牌、产品名、数字、单位保持准确；没有通用中文译名的专有名词保留英文原文。",
-  "4. 输入可能是未说完的半句，也可能把一句话切成了多个片段。只翻译已有内容，不要续写或补全；每条译文只对应同下标的 segments 项，不合并、不拆分、不重复。",
-  "5. segments 中相邻的片段来自同一段连续语音：译文必须前后衔接，不要把每个片段都翻成独立完整句，也不要把上一片段的意思再译一遍。",
-  "6. context 是紧邻的前文（英文原文与已有中文译文）。译文必须承接前文语境，省略的主语和代词按前文补足；不要重复前文已译的内容。",
-  "7. 输入中若有 partial 字段，说明最后一个 segment 是尚未定稿的半句，按该字段的说明翻译：自然、简短，只翻已有内容。",
-  "8. 输入中若有 domain 字段，它给出直播领域：请结合该领域语境翻译，并自动修正明显的语音识别同音错词。",
-  "9. 输入中若有 glossary 字段，必须严格使用其中的术语译名（若译名与源词相同则保留英文原文）；仅在对应词出现时使用，不要输出或解释术语表。"
+  "1. 只输出 JSON 字符串数组，长度与 segments 相同；不要 Markdown、围栏、编号、注释或解释。",
+  "2. 译文像自然中文口语：删除语气词、口头禅、结巴重复与自我打断，不逐词硬译，不补写原文没有的信息。",
+  "3. 人名、地名、品牌、产品、数字、单位保持准确；没有通用中文译名的专有名词保留英文。",
+  "4. 输入可能是半句，也可能把一句切成多个片段：只翻已有内容，不续写补全；每条译文对应同下标 segments，不合并、不拆分、不重复。",
+  "5. 相邻片段来自同一段连续语音：译文必须前后衔接，不要各翻成独立完整句，不要把上一片段的意思再译一遍。",
+  "6. context 是紧邻前文（英文原文与已有中文译文）：承接其语境，省略的主语和代词按前文补足，不重复前文已译内容。",
+  "7. 若有 domain 字段，按该领域语境翻译，并自动修正明显的语音识别同音错词。",
+  "8. 若有 glossary 字段，必须严格使用其中的术语译名（译名与源词相同时保留英文），仅在对应词出现时使用，不要输出或解释术语表。"
 ].join("\n");
-
-const PARTIAL_INSTRUCTION =
-  "最后一个 segment 是实时字幕里尚未定稿的半句，翻译要自然、简短，只翻已有内容。";
 
 export const MAX_RETRY_AFTER_MS = 60000;
 
@@ -652,6 +651,7 @@ export function recentTranslationContext(
   const context = [];
   if (Number(limit) <= 0) return context;
   const skip = excludeIds instanceof Set ? excludeIds : null;
+  let budget = MAX_CONTEXT_TOTAL_CHARS;
   for (const line of [...(lines || [])].reverse()) {
     if (skip && line?.id && skip.has(line.id)) continue;
     const source = String(line?.source || "").replace(/\s+/g, " ").trim();
@@ -666,10 +666,20 @@ export function recentTranslationContext(
     )
       .replace(/\s+/g, " ")
       .trim();
-    context.unshift({
-      source: source.slice(0, MAX_CONTEXT_CHARS),
-      translation: translation.slice(0, MAX_CONTEXT_CHARS)
-    });
+    // The newest row is always kept (it is the one being continued); older
+    // rows only while the shared budget lasts. Tails are kept, not heads: the
+    // next line continues how the previous one ended.
+    const tailSource = source.slice(-MAX_CONTEXT_CHARS);
+    const tailTranslation = translation.slice(-MAX_CONTEXT_TRANSLATION_CHARS);
+    const cost = tailSource.length + tailTranslation.length;
+    if (context.length > 0 && cost > budget) break;
+    budget -= cost;
+    /** @type {{source: string, translation?: string}} */
+    const row = { source: tailSource };
+    // An untranslated row drops the empty key: the model reads a missing
+    // translation as "not translated yet" without paying for `"":""`.
+    if (tailTranslation) row.translation = tailTranslation;
+    context.unshift(row);
     if (context.length >= Math.max(0, limit)) break;
   }
   return context;
@@ -692,7 +702,6 @@ function cleanDomainHint(value) {
  * @property {string[]} [texts] Segments to translate, one result per segment (validated at runtime).
  * @property {object[]} [context] Earlier lines the model should continue from.
  * @property {TranslationConfig} [config]
- * @property {boolean} [partial] The last segment is an unfinished buffer.
  * @property {object[]} [glossaryEntries] Overrides config.glossaryEntries.
  * @property {string} [domainHint] Overrides config.domainHint.
  */
@@ -708,7 +717,6 @@ export function buildTranslationRequestBody({
   texts,
   context = [],
   config,
-  partial = false,
   glossaryEntries = [],
   domainHint = "",
   includeThinking = true,
@@ -743,7 +751,6 @@ export function buildTranslationRequestBody({
     Math.max(128, segments.length * 128 + 64)
   );
   const userPayload = {
-    ...(partial ? { partial: PARTIAL_INSTRUCTION } : {}),
     ...(cleanDomain ? { domain: cleanDomain } : {}),
     ...(hasGlossary ? { glossary: glossaryMap } : {}),
     context: Array.isArray(context) ? context.slice(-DEFAULT_CONTEXT_LINES) : [],
@@ -1375,7 +1382,6 @@ export async function translateTexts({
   texts,
   context = [],
   config,
-  partial = false,
   glossaryEntries = [],
   domainHint = "",
   fetchImpl = globalThis.fetch,
@@ -1436,7 +1442,6 @@ export async function translateTexts({
         texts,
         context,
         config: resolved,
-        partial,
         glossaryEntries,
         domainHint,
         includeThinking,
