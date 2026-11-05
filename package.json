@@ -1,6 +1,6 @@
 {
   "name": "shengmu-live-captions",
-  "version": "0.5.12",
+  "version": "0.5.14",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.16.1",

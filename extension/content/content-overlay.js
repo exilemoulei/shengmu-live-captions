@@ -5,8 +5,12 @@
   // arrive as deltas. 8 -> 9: status and mode labels go through chrome.i18n.
   // 9 -> 10: eased shell height and the one-line English slot. 10 -> 11: the
   // broadcast visual restyle and the dimmed uncommitted tail inside .source.
+  // 11 -> 12: dual mode keeps its previous-sentence slot while the scrollback
+  // panel is open. 12 -> 13: the panel drops every row the caption box already
+  // prints, matched on the translation text so a stale slot cannot slip through.
+  // 13 -> 14: that slot takes the history-row styling while the panel is open.
   // An instance of an older version is rebuilt, not reused.
-  const OVERLAY_VERSION = 11;
+  const OVERLAY_VERSION = 14;
   const existing = globalThis.__shengmuCaptionOverlay;
   if (existing?.version === OVERLAY_VERSION && existing.refresh) {
     existing.refresh();
@@ -422,6 +426,19 @@
           line-height: 1.34;
           text-shadow: var(--caption-outline-soft);
           white-space: pre-wrap;
+        }
+        /* While the scrollback panel is open the previous-sentence slot sits
+           directly under it and reads as one of its rows, so it takes the row
+           styling: same size, same near-white, same line height. Leaving it
+           dimmer and larger than the rows right above it split one list into
+           two looks for the whole gesture. */
+        .caption-shell.history-open .prev-translation {
+          max-height: 2.8em;
+          color: #f1f5f9;
+          font-size: clamp(12px, calc(var(--translation-size) * 0.6), 30px);
+          font-weight: 600;
+          letter-spacing: 0.015em;
+          line-height: 1.4;
         }
         .source {
           /* One fixed line: the recogniser appends words to the same sentence
@@ -1222,13 +1239,31 @@
       (entry) => entry.translation || entry.source
     );
     const caption = latestCaption();
-    const last = entries.at(-1);
-    if (!last) return [];
-    const sameAsLive = caption.lineId
-      ? last.id === caption.lineId
-      : last.translation === caption.translation &&
-        last.source === caption.source;
-    return sameAsLive ? entries.slice(0, -1) : entries;
+    if (entries.length === 0) return [];
+    let end = entries.length;
+    // The live row belongs to the caption box below, not to the panel.
+    if (caption.lineId) {
+      while (end > 0 && entries[end - 1].id === caption.lineId) end -= 1;
+    } else {
+      const last = entries[end - 1];
+      if (last.translation === caption.translation && last.source === caption.source) {
+        end -= 1;
+      }
+    }
+    // Whatever the caption box below already prints must not be printed again
+    // in the panel: its current slot (which may still be the previous sentence
+    // while a new one is being translated) plus, in dual mode, the previous
+    // sentence slot above it. This is matched on the translation text instead
+    // of the row id because a stale slot points at a row the live lineId has
+    // already moved past, which made id matching leave both rows in the panel.
+    const shown = new Set();
+    if (caption.translation) shown.add(caption.translation);
+    if (settings.displayMode === "dual") {
+      const previousText = previousTranslation(caption);
+      if (previousText) shown.add(previousText);
+    }
+    while (end > 0 && shown.has(entries[end - 1].translation)) end -= 1;
+    return entries.slice(0, end);
   }
 
   function previousTranslation(caption) {
@@ -1348,6 +1383,17 @@
     scrollbackRows.length = 0;
   }
 
+  // The previous-sentence slot switches to the history-row styling while the
+  // panel is open (see .caption-shell.history-open). It has to be decided from
+  // `scrollBack` rather than from the panel's `hidden` flag: render() measures
+  // the shell width and height before renderScrollback() runs, and measuring a
+  // slot that is about to change size would leave the box one frame stale.
+  function syncHistoryOpenClass(open) {
+    if (!shell) return;
+    const visible = open ?? (scrollBack > 0 && scrollbackEntries().length > 0);
+    shell.classList.toggle("history-open", visible);
+  }
+
   function renderScrollback() {
     if (!historyElement || !historyListElement || !chipElement) return;
     const live = scrollBack > 0 ? scrollbackEntries() : null;
@@ -1360,6 +1406,7 @@
       }
       chipElement.textContent = "";
       historyRectCache = null;
+      syncHistoryOpenClass();
       return;
     }
 
@@ -1386,6 +1433,7 @@
       );
     }
     if (stage) stage.style.opacity = "1";
+    syncHistoryOpenClass();
     chipElement.textContent =
       scrollBack < Math.min(live.length, MAX_SCROLLBACK)
         ? t("overlay_history_more", entries.length)
@@ -1472,8 +1520,8 @@
     if (scrollBack === 0) {
       wheelCooldownUntil = performance.now() + WHEEL_COOLDOWN_MS;
     }
-    // render() also refreshes the dual-line context, which steps aside while
-    // the reader is looking at the history panel.
+    // render() also refreshes the history panel, which drops the rows the
+    // caption box below already shows (live line and its previous sentence).
     render();
   }
 
@@ -1614,10 +1662,11 @@
     clearTimeout(idleTimer);
     stage.style.opacity = "1";
 
+    // The previous sentence stays on screen while the reader scrolls the
+    // history panel: dropping it there made the caption box collapse from two
+    // lines to one for the whole gesture, which reads as a different overlay.
     const previous =
-      settings.displayMode === "dual" && scrollBack === 0
-        ? previousTranslation(caption)
-        : "";
+      settings.displayMode === "dual" ? previousTranslation(caption) : "";
     setCaptionText(previousElement, previous);
 
     if (settings.displayMode === "english") {
@@ -1657,6 +1706,7 @@
 
     // reveal first, then resolve a position that was requested while hidden
     if (positionPending) applyStoredPosition();
+    syncHistoryOpenClass();
     syncShellWidth();
     syncShellHeight();
     refreshCaptionOverflow();
@@ -1676,6 +1726,7 @@
     syncedLinesRef = null;
     scrollBack = 0;
     wheelAccum = 0;
+    syncHistoryOpenClass(false);
   }
 
   // Single entry point for runtime-state replacement so every path (message or

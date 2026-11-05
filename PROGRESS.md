@@ -1,5 +1,23 @@
 # 项目进度记录 (PROGRESS.md)
 
+## 2026-11-06 · 回看时保住双行（0.5.14）
+
+问题：双行模式下滚轮上滑展开历史，字幕框从两行塌成一行（上一句消失），滚回底部才恢复。
+
+### 根因
+`render()` 的上一句条件写死 `displayMode === "dual" && scrollBack === 0`，0.4.1 为避开「上一句与面板最新行重复」加的，代价是整个回看手势期间浮层换了样子。
+
+### 改了什么
+- `extension/content/content-overlay.js`：上一句槽不再看 `scrollBack`；`scrollbackEntries()` 排除「字幕框此刻印出的译文」（当前槽 + dual 的上句槽），判据用**译文文本**而不是行 id；展开期间 `.caption-shell.history-open .prev-translation` 切到与 `.history-translation` 同字号同色同行高；`OVERLAY_VERSION` 11 → 14。
+- 首版（12）按 id 排除踩坑：译文有 1~3 s 延迟时当前槽是 stale 的上一句，`displayCaption.lineId` 已指向未译新行，面板两行都没排除（真机截图复现）。细节见 `paseo/25` §3。
+- `package.json` / `extension/manifest.json`：0.5.12 → 0.5.14；`README.md` 版本 + 回看行为说明。
+- 文档：`paseo/25-dual-scrollback-0.5.14.md`（新增）、`paseo/05` 与 `paseo/17` 旧描述订正、`paseo/README.md` 索引、`AGENTS.md` §0/§2。
+
+### 验证
+- 新探针 `.runtime/probe/probe-scrollback-dual.mjs`：无头 Chrome 注入浮层 + 合成滚轮，19/19 断言通过（dual 展开前后上一句不变、面板排除实时行与上句、stale 场景、展开中推新行能重新推导、展开时上句槽 computed style 与历史行完全相等、开关面板来回切换、chinese 模式不受影响）。
+- `pnpm run verify` 325 pass / 1 skip、`pnpm run smoke` 11 PASS。
+- 真机（dev 浏览器 9223 + 真实采集，YouTube 直播）：面板与字幕框不再重复；展开时上句槽 `fontSize 20.4px / color rgb(241,245,249) / lineHeight 28.56px / weight 600` 与 `.history-translation` 完全一致，关闭后回到 27.2px + `rgba(203,213,225,0.88)`。截图 `.runtime/probe/dual-open.png`。
+
 ## 2026-11-06 · 百炼 ASR 断句太长 / 中文晚出（0.5.13）
 
 问题：百炼识别一句话横跨十几秒，中文要等 5 s+，快语速时译文撑爆浮层；本地 WhisperLiveKit 无此问题。
