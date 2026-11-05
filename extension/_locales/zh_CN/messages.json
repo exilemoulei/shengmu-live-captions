@@ -689,6 +689,12 @@
   "provider_openai": {
     "message": "OpenAI"
   },
+  "provider_zhipu": {
+    "message": "智谱 GLM（免费档）"
+  },
+  "provider_hunyuan": {
+    "message": "腾讯混元翻译"
+  },
   "subtitle_page_title": {
     "message": "声幕 - 字幕与历史"
   },

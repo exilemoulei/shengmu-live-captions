@@ -689,6 +689,12 @@
   "provider_openai": {
     "message": "OpenAI"
   },
+  "provider_zhipu": {
+    "message": "Zhipu GLM (free tier)"
+  },
+  "provider_hunyuan": {
+    "message": "Tencent Hunyuan MT"
+  },
   "subtitle_page_title": {
     "message": "Shengmu - captions and history"
   },

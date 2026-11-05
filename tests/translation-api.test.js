@@ -175,7 +175,16 @@ test("translation settings default to the built-in translator and keep per-provi
       unknown: "ignored"
     }
   });
-  assert.deepEqual(withKeys.apiKeys, { chrome: "", deepseek: "dk", openai: "ok", bailian: "", custom: "", deepl: "" });
+  assert.deepEqual(withKeys.apiKeys, {
+    chrome: "",
+    deepseek: "dk",
+    openai: "ok",
+    bailian: "",
+    zhipu: "",
+    hunyuan: "",
+    custom: "",
+    deepl: ""
+  });
 });
 
 test("translationConfigIssue requires a key only for providers that need one", () => {
@@ -277,6 +286,30 @@ test("the system message is identical whatever partial, domain and glossary are"
   });
   assert.equal(a.messages[0].content, b.messages[0].content);
   assert.notEqual(a.messages[1].content, b.messages[1].content);
+});
+
+test("zhipu and hunyuan presets carry their free-tier and MT model defaults", () => {
+  const zhipu = resolveTranslationConfig({
+    translationMode: "api",
+    translationProvider: "zhipu",
+    translationApiKeys: { zhipu: "zk" }
+  });
+  assert.equal(zhipu.baseUrl, "https://open.bigmodel.cn/api/paas/v4");
+  assert.equal(zhipu.model, "glm-4.7-flash");
+  assert.equal(zhipu.protocol, "openai");
+  assert.deepEqual(zhipu.thinkingOff, { thinking: { type: "disabled" } });
+
+  const hunyuan = resolveTranslationConfig({
+    translationMode: "api",
+    translationProvider: "hunyuan",
+    translationApiKeys: { hunyuan: "hk" }
+  });
+  assert.equal(hunyuan.baseUrl, "https://tokenhub.tencentmaas.com/v1");
+  assert.equal(hunyuan.model, "hy-mt2-lite");
+  assert.equal(hunyuan.protocol, "openai");
+  // Hy-MT2 has no thinking switch; sending one would be an unknown field.
+  assert.equal(hunyuan.disableThinking, false);
+  assert.equal(hunyuan.thinkingOff, null);
 });
 
 test("custom provider pointed at DeepSeek also disables thinking", () => {

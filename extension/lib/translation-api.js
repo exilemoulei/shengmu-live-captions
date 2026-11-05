@@ -82,6 +82,33 @@ export const TRANSLATION_PROVIDERS = Object.freeze({
     disableThinking: true,
     keyUrl: "https://bailian.console.aliyun.com/?tab=model#/api-key"
   }),
+  // Zhipu GLM-4.7-Flash is permanently free on BigModel (input/output/cache all
+  // zero), which makes it the only zero-cost remote engine besides Chrome's
+  // on-device translator. Catch: the free tier allows one concurrent request.
+  zhipu: Object.freeze({
+    id: "zhipu",
+    protocol: "openai",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    model: "glm-4.7-flash",
+    requiresApiKey: true,
+    requiresModel: true,
+    disableThinking: true,
+    keyUrl: "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys"
+  }),
+  // Tencent TokenHub serves Hy-MT2-Lite, a 1.8B dedicated MT model at 0.3/1.2
+  // CNY per million tokens — cheaper than qwen-mt-flash. It speaks plain OpenAI
+  // chat completions and has no thinking switch, so disableThinking stays off
+  // (sending `thinking` would be an unknown field).
+  hunyuan: Object.freeze({
+    id: "hunyuan",
+    protocol: "openai",
+    baseUrl: "https://tokenhub.tencentmaas.com/v1",
+    model: "hy-mt2-lite",
+    requiresApiKey: true,
+    requiresModel: true,
+    disableThinking: false,
+    keyUrl: "https://console.cloud.tencent.com/tokenhub/apikey"
+  }),
   custom: Object.freeze({
     id: "custom",
     protocol: "openai",

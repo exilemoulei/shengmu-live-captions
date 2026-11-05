@@ -594,12 +594,17 @@ export const TRANSLATION_RETRANSLATE_MIN_INTERVAL_MS = 400;
  * Every retranslation resends the whole row, so at the free-backend cadence a
  * 120 s session sent about 4.3x its final character count (measured on real
  * DeepL traffic, see PROGRESS.md). The 400 ms window is always satisfied by the
- * ASR cadence (0.5-1.5 s per frame), so the cadence is what has to move: 24
- * characters is about four English words, which lands at 2.6x and still keeps
- * the stage translation following the recogniser.
+ * ASR cadence (0.5-1.5 s per frame), so the cadence is what has to move.
+ *
+ * Raised again on 2026-11-06 from 24/1200 ms: the Bailian console showed
+ * 1.35K calls burning a 1M free quota in about 40 minutes, at 610 input tokens
+ * per call and only 17 output tokens. Input was 97% of the bill, and the fixed
+ * prompt plus context was most of it. 40 characters is roughly seven English
+ * words, which still tracks a growing row while cutting the request count by
+ * roughly half (see paseo/26-cheap-providers.md).
  */
-export const TRANSLATION_RETRANSLATE_PAID_MIN_NEW_CHARS = 24;
-export const TRANSLATION_RETRANSLATE_PAID_MIN_INTERVAL_MS = 1200;
+export const TRANSLATION_RETRANSLATE_PAID_MIN_NEW_CHARS = 40;
+export const TRANSLATION_RETRANSLATE_PAID_MIN_INTERVAL_MS = 3000;
 
 /**
  * Which retranslate throttle applies to a resolved translation config.

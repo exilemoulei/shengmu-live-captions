@@ -223,7 +223,7 @@ test("a keyed backend holds a growing row for the paid retranslate window", asyn
   assert.equal(translator.calls.length, 1, "the paid window still holds the row");
   assert.equal(scheduler.inspect().wakeTimer, true, "the held row is woken, not dropped");
 
-  await clock.advance(800);
+  await clock.advance(2600);
   await clock.advance(0);
   assert.equal(translator.calls.length, 2);
   translator.calls[1].resolve({ translations: ["新译文"] });

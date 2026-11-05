@@ -24,6 +24,8 @@ test("background defaults to the built-in translator and never broadcasts API ke
     deepseek: false,
     openai: false,
     bailian: false,
+    zhipu: false,
+    hunyuan: false,
     custom: false,
     deepl: false
   });

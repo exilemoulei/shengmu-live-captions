@@ -42,6 +42,8 @@ test("a fresh install needs no setup: Chrome speech and the built-in translator"
     deepseek: "",
     openai: "",
     bailian: "",
+    zhipu: "",
+    hunyuan: "",
     custom: "",
     deepl: ""
   });
@@ -259,6 +261,8 @@ test("settingsForBroadcast never exposes API keys", () => {
     deepseek: true,
     openai: true,
     bailian: false,
+    zhipu: false,
+    hunyuan: false,
     custom: false,
     deepl: false
   });
@@ -864,13 +868,13 @@ test("a keyed backend retranslates on a wider window than a free one", () => {
   assert.deepEqual(resolveRetranslateThrottle({ apiKey: "   " }), free);
 
   const paid = resolveRetranslateThrottle({ apiKey: "deepl-key" });
-  assert.deepEqual(paid, { minNewChars: 24, minIntervalMs: 1200 });
+  assert.deepEqual(paid, { minNewChars: 40, minIntervalMs: 3000 });
 
   // Ten new characters is enough for the free window, not for the paid one.
   const line = { translation: "阶段译文", source: "hello there world and more" };
   const guard = { source: "hello there", at: 1_000 };
   assert.equal(shouldRetranslateLine(line, guard, { now: 1_400, ...free }), true);
   assert.equal(shouldRetranslateLine(line, guard, { now: 1_400, ...paid }), false);
-  // 1.2 s later the paid window is over even without new text.
-  assert.equal(shouldRetranslateLine(line, guard, { now: 2_200, ...paid }), true);
+  // 3 s later the paid window is over even without new text.
+  assert.equal(shouldRetranslateLine(line, guard, { now: 4_100, ...paid }), true);
 });
