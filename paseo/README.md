@@ -39,6 +39,7 @@
 | `26-cheap-providers.md` | 便宜翻译后端选型：各家单价与每小时成本、1024 token 缓存门槛为何救不了我们、腾讯「永久免费 Lite」事实核对、实测 36 分钟烧完 100 万免费额度反推重译打满；新增智谱 `glm-4.7-flash` 与腾讯 `hy-mt2-lite` |
 | `25-dual-scrollback-0.5.14.md` | 回看时保住双行：上一句不再随面板展开消失、面板按「字幕框已印出的译文」排除（stale 按 id 匹配的漏排除）、展开时上句槽改用历史行样式 |
 | `21-usage-panel.md` | 用量面板：本地 90 天账本、DeepL/DeepSeek 账号额度、百炼无 API 的取舍 |
+| `27-long-row-segmentation.md` | 超长 ASR 行切句：WLK 只在静音处结束行、翻译中途停止、行被裁剪后 id 每帧变化；切点不变量与实测 |
 | `compare-codex-vs-paseo.md` | Codex 与 paseo 分工的评估（历史记录） |
 | `mock-openai-server.mjs` | 无 Key 联调用的 OpenAI 兼容 mock |
 

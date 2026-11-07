@@ -878,3 +878,15 @@ test("a keyed backend retranslates on a wider window than a free one", () => {
   // 3 s later the paid window is over even without new text.
   assert.equal(shouldRetranslateLine(line, guard, { now: 4_100, ...paid }), true);
 });
+
+test("a cut piece keeps its row's length for the noise check", () => {
+  const piece = { speaker: 1, text: "3.14.", start: "0:00:04.86", end: "0:00:05.00" };
+  // 140 ms of its own timecodes, but the row it was cut from ran for 5 s, so
+  // the value is a spoken word and not a stray decimal fragment.
+  assert.equal(
+    normalizeCaptionLines({ lines: [{ ...piece, spokenSeconds: 5 }] }, { sessionId: "s" }).lines.length,
+    1
+  );
+  // Without that length the same text is dropped as noise.
+  assert.equal(normalizeCaptionLines({ lines: [piece] }, { sessionId: "s" }).lines.length, 0);
+});

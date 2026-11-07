@@ -1,5 +1,30 @@
 # 项目进度记录 (PROGRESS.md)
 
+## 2026-11-06 · 说话人识别（diarization）难度评估
+
+评估稿：`paseo/29-speaker-diarization-assessment.md`。只做评估，未改任何产品代码、未装依赖。
+
+- 用户口径：双人访谈/播客/连麦，只在 ASR-only 模式启用，先只评估不落地。
+- 结论：算法侧不用写（WLK 已有 `--diarization`），难度在中高，卡点三条——Windows 装 `nemo-toolkit[asr]`、归属延迟 +1.0~1.5 s（与首中文 <1 s 冲突）、说话人切换导致行变短需给 `mergeCaptionFragments` 加不跨人判据。
+- 已核实：`speaker` 字段已从 WS 消息贯通到 `runtimeState.current.lines`（`normalizeCaptionLines` 保留、跳过 `-2`；`segmentCaptionLines` spread 继承；`commitRuntimeLinesToHistory` 整行落库），缺的是合并判据、`buffer_diarization`、翻译上下文分组、浮层/回看/SRT 渲染。
+- 后端覆盖：Chrome 本机识别无说话人；百炼 `fun-asr-realtime` WebSocket 文档无任何说话人参数或字段（已查文档）；只有 WLK 能给。
+- 上游参数：Sortformer `diar_streaming_sortformer_4spk-v2`（117 M、≤4 人），WLK 硬编码 chunk 1.0 s / right_context 0；`--sortformer-max-speakers 1..4` 已在 CLI。
+- 计划分 Phase 0 探针（独立 venv，0.5 d）→ 推理链路 → 合并/翻译/浮层 → 历史/SRT → 回归，粗估 4~6 d。
+- 未做：探针未跑（需用户批准装包）、双人测试样本缺失（现有 `test-assets/quality-samples` 全是单人直播）、徽标形态与延迟取舍待用户拍板。
+
+## 2026-11-06 · 超长 ASR 行切句（连续讲话不分段）
+
+设计与实测见 `paseo/27-long-row-segmentation.md`。
+
+- 根因：关闭说话人分离时 WLK 只在静音处结束一行，与标点无关，`--buffer_trimming` 也管不到。
+- 比原记录严重：真机上约 55 s、行长约 1250 字符时译文超过输出上限，此后不再发请求，历史里 2571 字符英文只有 338 字中文并记为失败。每次重译重发整行，发送字符是终态的 44~68 倍。
+- 新发现：行活过 `--retention-seconds` 后 WLK 会裁掉开头，`start` 每帧变化，行 id 随之变化，每帧都成了一行新字幕（保留 30 s 复现：120 s 内 72 个行 id）。
+- 改动：API 模式下 `lib/caption-segment.js` 把超长行切成 ≤180 字符的句子（`<id>#<序号>`），追加文本不移动已有切点；不超长的行原样通过。被裁剪的行按文本接回原 id。百炼和 Chrome 的行不会再长，`createLineAccumulator` 收到时就切好，消息窗口因此总能在句子开头裁剪。server 模式不切。未改 WLK 参数，未动浮层，所以不升 `OVERLAY_VERSION`。
+- 回放（真实 WLK 帧）：`Gq2…` 1 行 2620 字符 → 20 行最长 179，发送字符 44.5× → 3.95×；`WIuIdulr…` 45.6× → 4.63×；对照 `vkCu3V81N74…` 4.5× → 2.86×。
+- 真机（headless Chrome + tabCapture + WLK 0.2.26 mlx + DeepSeek，125 s）：`Gq2…` 16 行、缺译 0、失败 0、`deliveredRatio` 0.9992、首个译文 p50 2 s / p90 3 s / 最大 5 s；保留 30 s 时历史 17 行同一锚点、文本重复 0。修复前 token 更少只是因为翻译中途停了（`paseo/27` §5）。
+- 验证：`pnpm run verify` 363 项（363 pass / 0 fail / 0 skip，macOS）、`pnpm run smoke` 11 项全过。
+- 未验证：Windows 上的 WLK fork + faster-whisper、百炼与 Chrome 识别真机、`qwen-mt-*` 与 DeepL 切在句中的译文。
+
 ## 2026-11-06 · prompt 与 context 瘦身：单次输入 token -24%
 
 起因：另一会话给的「砍 prompt」方案经审阅后才能动手。核实后结论是方向对、收益表虚高：`MAX_CONTEXT_CHARS` 480 是**逐行逐字段**截断（`extension/lib/translation-api.js:670`），日常字幕行 60~140 字符根本撞不到，单改它是假靶子；而方案里「JSON 键顺序利好前缀缓存」不成立（同一批重译窗口内 `context` 与 `glossary` 同稳同变，没有可复用的更长前缀），已从收益表剔除。
