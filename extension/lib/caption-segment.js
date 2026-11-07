@@ -25,7 +25,10 @@ import { endsOnFunctionWord } from "./utterance.js";
 export const SEGMENT_MAX_CHARS = FRAGMENT_MAX_CHARS;
 /** A forced cut looks no further back than this share of the limit. */
 const FORCED_CUT_MIN_SHARE = 0.6;
-/** How much of a trimmed row has to match to count as the same row. */
+/**
+ * How much of a trimmed row has to match to count as the same row. Long enough
+ * that a repeated phrase alone cannot pass (see findContinuation).
+ */
 const TRIM_MATCH_CHARS = 48;
 
 // CJK sentence marks need no following space, so they end a word by themselves.
@@ -211,6 +214,9 @@ function resolveTrimmedRow(line, previousLines) {
  * @param {string} source
  */
 function findContinuation(held, source) {
+  // Shorter than the evidence threshold: the group holds too little text to
+  // point at a position, so no start can be a match.
+  if (held.length < TRIM_MATCH_CHARS) return -1;
   const head = source.slice(0, TRIM_MATCH_CHARS);
   for (let at = held.indexOf(head); at >= 0; at = held.indexOf(head, at + 1)) {
     const tail = held.slice(at);
@@ -320,6 +326,9 @@ export function settleSegmentTimes(lines, previousLines = [], knownLines = null)
         end = timecodeAt(row.start, from + share * Math.max(0, tail.rawEnd - from));
       }
     }
+    // A kept start can outrun the raw end once the row was pruned from the front;
+    // a row never gets a span of its own, let alone a negative one.
+    if (parseTimecode(end) < parseTimecode(start)) end = start;
     const reached = parseTimecode(end);
     if (head) head.cursor = reached;
     if (tail) {

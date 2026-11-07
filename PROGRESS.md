@@ -1,5 +1,39 @@
 # 项目进度记录 (PROGRESS.md)
 
+## 2026-11-07 · PR #3 合入：超长 ASR 行切句（0.5.15）
+
+PR #3「修复连续讲话时超长 ASR 行导致翻译中途停止」，本地分支 `test/pr3-long-asr-rows`，合并提交 `5b23c9c`。设计稿 `paseo/27-long-row-segmentation.md`。
+
+### 合入时的冲突处理
+- `paseo/23` 被 PR 用作切句设计稿，但本仓 `23-bailian-termbase.md` 已占用 23 → 改名 `paseo/27-long-row-segmentation.md`，`plan.md`、`paseo/README.md`、`AGENTS.md`、本条同步。
+- `AGENTS.md` 只并入新增的「超长 ASR 行」条目；PR 段落里旧的重译节流值（24 字符 / 1200 ms）保留本仓现值（40 / 3000）。
+- 单测数 325/363 → 实测 369（368 pass / 1 skip），`pnpm run smoke` 11/11。
+
+### 追加的 P2 修复
+- `extension/lib/asr-sessions.js`：`createLineAccumulator.final` 切出的碎片带 `spokenSeconds`（原行跨度），只在真的切成多片时添加，未切的行形状不变。
+- `extension/lib/caption-utils.js`：`normalizeCaptionLines` 判噪声时优先用 `spokenSeconds`，`3.14.` 这类「整片只有一个数值」的碎片不再因为分到的时长 ≤1.5 s 被 `isNoiseTranscript` 丢掉（丢了会连带整句被消息窗口裁掉，因为 `trimToSentenceStart` 也走同一判定）。
+- 新增 2 例测试（`tests/asr-sessions.test.js`、`tests/caption-utils.test.js`）。
+
+### 真机实测（Windows + Chrome 156 + tabCapture）
+- 环境：dev profile CDP 9223，另起独立 WLK 8021（`faster-whisper medium`），8783 静态服务器播 `test-assets/quality-samples/Gq2r7x5qgmg-poe-24m00-26m00.wav`；翻译分别用 DeepSeek 与百炼 `qwen3.7-flash`。
+- 同音频同 provider 对照（DeepSeek，`--retention-seconds 300`、120 s）：最长行 264 → 180 字符，切句行 4 条，请求 60 → 54，prompt tokens 26,548 → 22,353（-16%），缺译 0、失败 0。
+- 百炼 `qwen3.7-flash` 125 s：21 行、最长 176、21/21 有译文、历史库 21 行与 runtime 对齐、请求 37 次。
+- `--retention-seconds 30`：118 s 内同一锚点 id 连续存在约 40 s，无「每帧一个新 id」漂移，切句行带 `#1`。
+- 切点不变量自测：真实 VTT 逐词追加（12,589 词 / 5,199,682 次片比较）零违规；723 条 cue 逐帧回放 reducer，`end < start` 0 次、start 倒退 0 次、最长 178、51 行切句。
+
+### 没验证到的
+- PR 的原始症状（行约 1250 字符时译文超输出上限后不再发请求）在本地 `medium` 模型上没复现：该样本最长行只有 255 字符。
+- 百炼 ASR / Chrome 本机识别的真机路径（只有单测）；`server` 模式按设计不切。
+
+### 跨模型审阅（Code Review profile，`qwen3.7-plus`，只读 worktree `5b23c9c`）
+- 结论 **0 P0 / 0 P1**。6 项重点逐条核实均未发现问题：切点不变量、裁剪接回的行 id、时间码单调、`spokenSeconds` 影响面、`normalizeCaptionLines` 的其它调用方、server 模式隔离。
+- 3 条 P2：`settleSegmentTimes` 在 `from > tail.rawEnd` 时会给出零时长（现有路径不触发）；`findContinuation` 靠 `indexOf` 自然失败、48 这个阈值没有注释说明；`forcedCutIndex` 依赖调用方保证 `words[overflow]` 存在。
+- 处理：前两条已修（end 不足 start 时取 start、`held` 短于阈值直接返回 -1 + 阈值注释），第三条只补注释，逻辑不变。修完 `pnpm run verify` 369（368 pass / 1 skip）、`pnpm run smoke` 11/11 复跑通过。
+
+### 实测踩到的坑（已记 memory `extension-reload-before-live-test`）
+- `git merge` 后第一次 `Extensions.loadUnpacked`，第一轮采集跑出来仍是旧模块实例（无切句、行无 `segmentOf`）。`chrome.runtime.reload()` 之后再采才生效；reload 会丢 activeTab，需要用户重新按 Ctrl+Shift+Y 点「开始」。
+
+
 ## 2026-11-06 · 说话人识别（diarization）难度评估
 
 评估稿：`paseo/29-speaker-diarization-assessment.md`。只做评估，未改任何产品代码、未装依赖。
